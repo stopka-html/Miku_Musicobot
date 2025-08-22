@@ -1,117 +1,182 @@
 from __future__ import unicode_literals
-import ffmpeg
+import json
 import discord
 from discord.ext import commands
-from discord import FFmpegPCMAudio
-import asyncio
-import nacl
-import music_list
 import keys
+import os
+import subprocess
+import re
 TOKEN = keys.TOKEN
+
+list_of_servers = {}
+
+
 client = commands.Bot(command_prefix = '.', intents = discord.Intents.all())
-list_of_playlists = {}
 
-music_list.load_list()
+# @client.tree.command(name="minecraftsay")
+# async def minecraftsay(interaction: discord.Interaction, text: str):
+#     # mcrcon -H 87.167.154.27 -p 12345 "say just checking"
+#     os.system('mcrcon -H 87.167.154.27 -p 12345 "say '+text+'"')
+#     print(interaction.guild.id)
+#     print(list_of_servers[str(interaction.guild.id)]["ip"])
+#     result = subprocess.run(
+#     [
+#         "mcrcon",
+#         "-H", list_of_servers[str(interaction.guild.id)]["ip"],
+#         "-p", list_of_servers[str(interaction.guild.id)]["rpass"],
+#         "\"say" + text+"\""
+#     ],
+#     capture_output=True,
+#     text=True
+# )
+#     if result.returncode != 0:
+#         embed = discord.Embed(title="Error"+result.stderr, color=0xFF0000)
+#     else:
+#         embed = discord.Embed(title="Message sent", color=0x00FF00)
+#     # embed = discord.Embed(title="Message sent", color=0x00FF00)
+#     await interaction.response.send_message(embed=embed)
+
+# @client.tree.command(name="minecraftsetup")
+# async def minecraftsetup(interaction: discord.Interaction, ip: str, passsw: str, rpass: str):
+#     # mcrcon -H 87.167.154.27 -p 12345 "say just checking"
+#     list_of_servers[interaction.guild.id] = {"ip": ip, "pass": passsw, "rpass": rpass}
+#     with open('server.json', 'w') as f:
+#         json.dump(list_of_servers, f)
+#     print(list_of_servers)
+#     embed = discord.Embed(title="Server added", color=0x00FF00)
+#     await interaction.response.send_message(embed=embed ,ephemeral=True)
+
+@client.tree.command(name="ping", description="Перевірка")
+async def ping(interaction: discord.Interaction):
+    await interaction.response.send_message("Pong!", ephemeral=True)
+
+@client.tree.command(name="minesetname")
+async def minesetname(interaction: discord.Interaction, name: str):
+    if str(interaction.guild.id) not in list_of_servers:
+        await interaction.response.send_message("Server not found", ephemeral=True)
+        return
+    list_of_servers[str(interaction.guild.id)]["names"][str(interaction.user.id)] = name
+    with open('server.json', 'w') as f:
+        json.dump(list_of_servers, f)
+    print(list_of_servers)
+    embed = discord.Embed(title="Name set", color=0x00FF00)
+    await interaction.response.send_message(embed=embed ,ephemeral=True)
+
+@client.tree.command(name="ldeath")
+async def ldeath(interaction: discord.Interaction):
+    if str(interaction.guild.id) not in list_of_servers:
+        await interaction.response.send_message("Server not found", ephemeral=True)
+        return
+    if str(interaction.user.id) not in list_of_servers[str(interaction.guild.id)]["names"]:
+        await interaction.response.send_message("User not found", ephemeral=True)
+        return
+    resp = subprocess.run(
+        [
+            "mcrcon",
+            "-H", list_of_servers[str(interaction.guild.id)]["ip"],
+            "-p", list_of_servers[str(interaction.guild.id)]["rpass"],
+            "data get entity " + list_of_servers[str(interaction.guild.id)]["names"][str(interaction.user.id)] + " LastDeathLocation"
+        ],
+        capture_output=True
+    )
+    print(resp)
+    if resp.returncode != 0:
+        await interaction.response.send_message("Error", ephemeral=True)
+        return
     
+    clean_output = re.sub(r'\x1b\[[0-9;]*m', '', resp.stdout.decode('utf-8'))
+    match = re.search(r'pos: \[I; (-?\d+), (-?\d+), (-?\d+)\]', clean_output)
+    if match:
+        x, y, z = map(int, match.groups())
+        print("Coords:", x, y, z)
+    else:
+        await interaction.response.send_message("Error, check ur name or smth", ephemeral=True)
+        return
 
-async def play_playlist(ctx):
-        while list_of_playlists[ctx.guild.id]["url"]:
-            
-            i = list_of_playlists[ctx.guild.id]["url"].pop(0)
-            if i not in music_list.music_list:
-                await ctx.send("Downloading...")
-                music_list.acess_await(i)
-                while i not in music_list.music_list:
-                    await asyncio.sleep(2)
-                await ctx.send("Downloaded!")
-            source = FFmpegPCMAudio(music_list.music_list[i]["filename"])
-            embed = discord.Embed(title="Now playing <:a_anime_blush_cute_kawaii_uwu:1239615541216415837>", description=music_list.music_list[i]["name"], color=0x00FF00)
-            await ctx.send(embed=embed)
-            
-            player = list_of_playlists[ctx.guild.id]["voice"].play(source)
-            j = 0
-            #for j in range(round(float(ffmpeg.probe(music_list.music_list[i]["filename"])['format']['duration']))+1):
-            while j <= round(float(ffmpeg.probe(music_list.music_list[i]["filename"])['format']['duration']))+1:
-                await asyncio.sleep(1)
-                j += 1
-                if "skip" in list_of_playlists[ctx.guild.id] and list_of_playlists[ctx.guild.id]["skip"]:
-                    list_of_playlists[ctx.guild.id]["skip"] = False
-                    list_of_playlists[ctx.guild.id]["voice"].stop()
-                    break
-                    
-                if "pause" in list_of_playlists[ctx.guild.id] and list_of_playlists[ctx.guild.id]["pause"]:
-                    print(j,"before")
-                    j -= 1
-                    print(j,"after")
-                    continue    
-                
-            print(list_of_playlists[ctx.guild.id]["url"]) 
-        await stop(ctx)
+    dim_match = re.search(r'dimension: "([^"]+)"', clean_output)
+    if dim_match:
+        dimension = dim_match.group(1)
+        print("Dimension:", dimension)
+
+    # execute in dimension run tp name pos
+    tp = subprocess.run(
+        [
+            "mcrcon",
+            "-H", list_of_servers[str(interaction.guild.id)]["ip"],
+            "-p", list_of_servers[str(interaction.guild.id)]["rpass"],
+            "execute in " + dimension + " run tp " + list_of_servers[str(interaction.guild.id)]["names"][str(interaction.user.id)] + " " + str(x) + " " + str(y) + " " + str(z)
+        ],
+        capture_output=True
+    )
+    if tp.returncode != 0:
+        await interaction.response.send_message("Error", ephemeral=True)
+        return
+    embed = discord.Embed(title="Teleported", color=0x00FF00)
+    await interaction.response.send_message(embed=embed , ephemeral=True)
+
+@client.tree.command(name="channelsetup")
+async def channelsetup(interaction: discord.Interaction, channel: discord.TextChannel):
+    list_of_servers[str(interaction.guild.id)].update({"channel": interaction.channel.id})
+    with open('server.json', 'w') as f:
+        json.dump(list_of_servers, f)
+    print(list_of_servers)
+
+@client.event
+async def on_message(message: discord.Message):
+    # Щоб бот не реагував сам на себе
+    if message.author == client.user:
+        return
+    if str(message.guild.id) in list_of_servers:
+        if message.channel.id != list_of_servers[str(message.guild.id)]["channel"]:
+            return
+        if str(message.author.id) not in list_of_servers[str(message.guild.id)]["names"]:
+            list_of_servers[str(message.guild.id)]["names"][str(message.author.id)] = str(message.author)
+            return
+        print(message.guild.id)
+        result = subprocess.run(
+    [
+        "mcrcon",
+        "-H", list_of_servers[str(message.guild.id)]["ip"],
+        "-p", list_of_servers[str(message.guild.id)]["rpass"],
+        'tellraw @a ["'+list_of_servers[str(message.guild.id)]["names"][str(message.author.id)]+' '+message.content+'"]'
+    ],
+    capture_output=True
+)
+
+        if result.returncode != 0:
+            print(result)
+            await message.add_reaction('👎')
+        else:
+            print(result)
+            await message.add_reaction('👍')
+        # embed = discord.Embed(title="Message sent", color=0x00FF00)
+        
+    
+    await client.process_commands(message)
+
+
+def load_servers():
+    with open('server.json', 'r') as f:
+        global list_of_servers
+        try:
+            list_of_servers = json.load(f)
+        except:
+            list_of_servers = {}
+load_servers()
+
+@client.command()
+async def sync(ctx: commands.Context, guild: discord.Guild = None) -> None:
+    if guild is None:
+        await client.tree.sync()
+    else:
+        await client.tree.sync(guild=guild)
 
 @client.event
 async def on_ready():
-    print(f'We have logged in as {client.user}')    
-
-
-@client.command(name="playit")
-async def play(ctx,url):
-    channel = ctx.message.author.voice.channel
-    try:
-        voice = await channel.connect()
-    except:
-        voice = discord.utils.get(client.voice_clients, guild=ctx.guild)
-    if ctx.guild.id not in list_of_playlists:
-        print("creating_playlist")
-        list_of_playlists[ctx.guild.id] = {"url": [url], "voice": voice, "skip": False, "pause": False}
-        asyncio.create_task(play_playlist(ctx))
-    else:
-        print("adding_to_playlist")
-        list_of_playlists[ctx.guild.id]["url"].append(url)
     
-# STOP sound and quit
-@client.command(name="stop")
-async def stop(ctx):
-    voice = discord.utils.get(client.voice_clients, guild=ctx.guild)
-    voice.stop()
-    await voice.disconnect()
-    list_of_playlists.pop(ctx.guild.id)
-    embed = discord.Embed(title="Stopped, BYE!! <:AP_uwu:1239616304454045806>", color=0x00FF00)
-    await ctx.send(embed=embed)
-
-
-
-# SKIP song
-@client.command(name="skipit")
-async def skip(ctx):
-    if ctx.guild.id in list_of_playlists:
-        list_of_playlists[ctx.guild.id]["skip"] = True
-
-
-
-# PAUSE
-@client.command(name="pause")
-async def pause(ctx):
-    if ctx.guild.id in list_of_playlists:
-        list_of_playlists[ctx.guild.id]["pause"] = True if list_of_playlists[ctx.guild.id]["pause"] == False else False
-        if list_of_playlists[ctx.guild.id]["pause"]:
-            list_of_playlists[ctx.guild.id]["voice"].pause()
-        else:
-            list_of_playlists[ctx.guild.id]["voice"].resume()
-        embed = discord.Embed(title="Paused" if list_of_playlists[ctx.guild.id]["pause"] else "Resumed", color=0x00FF00)
-        await ctx.send(embed=embed)
-            
-
-
-# QUEUE 
-@client.command(name="queue")
-async def queue(ctx):
-    if ctx.guild.id in list_of_playlists:
-        embed = discord.Embed(title="Now playing", color=0x00FF00)
-        for i in list_of_playlists[ctx.guild.id]["url"]:
-            try:
-                embed.add_field(name=music_list.music_list[i]["name"], value=i, inline=False)
-            except:
-                embed.add_field(name="downloading", value=i, inline=False)
-        await ctx.send(embed=embed)
-
+    try:
+        synced = await client.tree.sync()
+        print(f"Синхронізовано {len(synced)} команд")
+    except Exception as e:
+        print(f"Помилка синхронізації: {e}")
 client.run(TOKEN)

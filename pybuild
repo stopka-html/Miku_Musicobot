@@ -1,0 +1,19 @@
+#!/bin/bash
+sellector=$1
+
+if [$1 -eq ""]; then
+  read sellector
+fi
+
+case $sellector in
+"i")
+  echo "Installing requirements"
+  read requirements
+  $(pwd)/venv/bin/pip install $requirements
+  ;;
+"r")
+  echo "Running requirements"
+  $(pwd)/venv/bin/python main.py
+  ;;
+esac
+
