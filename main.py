@@ -6,12 +6,43 @@ import keys
 import os
 import subprocess
 import re
+from PIL import Image
+import requests
+import io
 TOKEN = keys.TOKEN
 
 list_of_servers = {}
 
 
 client = commands.Bot(command_prefix = '.', intents = discord.Intents.all())
+CHARS = "░▒▓█"  
+
+def image_to_ascii(img, width=35, height=40):
+    img = img.resize((width, height))
+    pixels = img.load()
+    lines = []
+
+    for y in range(height):
+        line = []
+        for x in range(width):
+            r, g, b = pixels[x, y][:3]
+            brightness = int((r + g + b) / 3 / 64)  # 0..3
+            ch = CHARS[brightness] if brightness > 0 else "█"
+            color = f"#{r:02x}{g:02x}{b:02x}" if brightness > 0 else "#000000"
+            line.append({"text": ch, "color": color})
+        lines.append(line)
+    return lines
+def send_to_minecraft(lines, ip, rpass):
+    for line in lines:
+        cmd = 'tellraw @a ' + str(line).replace("'", '"')
+        resp =subprocess.run(
+            ["mcrcon", "-H", ip , "-p", rpass, cmd],
+            capture_output=True)
+        if resp.returncode != 0:
+            print(resp)
+            print(resp.stderr)
+            break
+        print(resp)
 
 # @client.tree.command(name="minecraftsay")
 # async def minecraftsay(interaction: discord.Interaction, text: str):
@@ -50,7 +81,7 @@ client = commands.Bot(command_prefix = '.', intents = discord.Intents.all())
 async def ping(interaction: discord.Interaction):
     await interaction.response.send_message("Pong!", ephemeral=True)
 
-@client.tree.command(name="minesetname")
+@client.tree.command(name="mcsetname")
 async def minesetname(interaction: discord.Interaction, name: str):
     if str(interaction.guild.id) not in list_of_servers:
         await interaction.response.send_message("Server not found", ephemeral=True)
@@ -62,8 +93,8 @@ async def minesetname(interaction: discord.Interaction, name: str):
     embed = discord.Embed(title="Name set", color=0x00FF00)
     await interaction.response.send_message(embed=embed ,ephemeral=True)
 
-@client.tree.command(name="ldeath")
-async def ldeath(interaction: discord.Interaction):
+@client.tree.command(name="mcdeath")
+async def mcdeath(interaction: discord.Interaction):
     if str(interaction.guild.id) not in list_of_servers:
         await interaction.response.send_message("Server not found", ephemeral=True)
         return
@@ -114,7 +145,7 @@ async def ldeath(interaction: discord.Interaction):
     embed = discord.Embed(title="Teleported", color=0x00FF00)
     await interaction.response.send_message(embed=embed , ephemeral=True)
 
-@client.tree.command(name="channelsetup")
+@client.tree.command(name="mcchannelsetup")
 async def channelsetup(interaction: discord.Interaction, channel: discord.TextChannel):
     list_of_servers[str(interaction.guild.id)].update({"channel": interaction.channel.id})
     with open('server.json', 'w') as f:
@@ -142,6 +173,15 @@ async def on_message(message: discord.Message):
     ],
     capture_output=True
 )
+        
+        if message.attachments:
+            for attachment in message.attachments:
+                if attachment.filename.lower().endswith(("png", "jpg", "jpeg")):
+                    img_bytes = await attachment.read()
+                    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+                    ascii_lines = image_to_ascii(img)
+                    send_to_minecraft(ascii_lines, list_of_servers[str(message.guild.id)]["ip"], list_of_servers[str(message.guild.id)]["rpass"])
+                    await message.channel.send("✅ Арт відправлено в Minecraft!")
 
         if result.returncode != 0:
             print(result)
@@ -164,19 +204,24 @@ def load_servers():
             list_of_servers = {}
 load_servers()
 
+
+
 @client.command()
 async def sync(ctx: commands.Context, guild: discord.Guild = None) -> None:
     if guild is None:
         await client.tree.sync()
+        await ctx.send("Синхронізовано команди", ephemeral=True)
     else:
         await client.tree.sync(guild=guild)
+        await ctx.send(f"Синхронізовано команди для {guild.name}", ephemeral=True)
 
 @client.event
 async def on_ready():
-    
+    print("Ready")
     try:
-        synced = await client.tree.sync()
-        print(f"Синхронізовано {len(synced)} команд")
+        for guild in client.guilds:
+            await client.tree.sync(guild=guild)
+            print(f"Синхронізовано команди для {guild.name}")
     except Exception as e:
         print(f"Помилка синхронізації: {e}")
 client.run(TOKEN)
